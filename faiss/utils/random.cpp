@@ -9,6 +9,8 @@
 
 #include <faiss/utils/random.h>
 
+#include <cmath>
+
 extern "C" {
 int sgemm_(
         const char* transa,
