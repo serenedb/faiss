@@ -62,12 +62,15 @@ struct TrainState {
     /// un-rotate centroids before return.
     std::unique_ptr<faiss::VectorTransform> R;
 
-    std::vector<float> X_tilde; // (n, d) row-major
-    int n = 0;
-    std::vector<float> Y_tilde; // (k, d) row-major
+    /// Where the per-point buffers below come from.
+    MemoryAllocator memory;
 
-    std::vector<int32_t> assignments; // size n
-    std::vector<float> best_dists;    // size n; tau per vector
+    detail::AllocatedVector<float> X_tilde; // (n, d) row-major
+    int n = 0;
+    detail::AllocatedVector<float> Y_tilde; // (k, d) row-major
+
+    detail::AllocatedVector<int32_t> assignments; // size n
+    detail::AllocatedVector<float> best_dists;    // size n; tau per vector
 
     int d_prime = 0;
 
@@ -78,8 +81,13 @@ struct TrainState {
     int low_pruning_streak = 0;
     bool low_pruning_warning_printed = false;
 
-    explicit TrainState(int d)
-            : R(std::make_unique<faiss::RandomRotationMatrix>(d, d)) {}
+    TrainState(int d, const MemoryAllocator& memory)
+            : R(std::make_unique<faiss::RandomRotationMatrix>(d, d)),
+              memory(memory),
+              X_tilde(detail::MemoryStlAllocator<float>(memory)),
+              Y_tilde(detail::MemoryStlAllocator<float>(memory)),
+              assignments(detail::MemoryStlAllocator<int32_t>(memory)),
+              best_dists(detail::MemoryStlAllocator<float>(memory)) {}
 };
 
 /// PDX block layout for the trailing pruning sweep: block b covers original
@@ -113,8 +121,10 @@ LocalBlockLayout build_pdx_block_layout(
 /// Iter 0: full GEMM via knn_L2sqr (vanilla Lloyd's). Fills
 /// state.assignments and state.best_dists. Returns objective.
 double run_iter0_full_gemm(int d, int k, TrainState& state) {
-    std::vector<int64_t> labels(state.n);
-    std::vector<float> distances(state.n);
+    detail::AllocatedVector<int64_t> labels(
+            state.n, detail::MemoryStlAllocator<int64_t>(state.memory));
+    detail::AllocatedVector<float> distances(
+            state.n, detail::MemoryStlAllocator<float>(state.memory));
     knn_L2sqr(
             state.X_tilde.data(),
             state.Y_tilde.data(),
@@ -124,7 +134,9 @@ double run_iter0_full_gemm(int d, int k, TrainState& state) {
             /*k=*/1,
             distances.data(),
             labels.data(),
-            /*y_norm2=*/nullptr);
+            /*y_norm2=*/nullptr,
+            /*sel=*/nullptr,
+            &state.memory);
 
     assert(!state.assignments.empty());
     assert(!state.best_dists.empty());
@@ -199,7 +211,7 @@ int update_centroids_and_split(
         int d,
         int k,
         TrainState& state,
-        std::vector<int64_t>& labels64,
+        detail::AllocatedVector<int64_t>& labels64,
         std::vector<float>& hassign) {
     std::fill(hassign.begin(), hassign.end(), 0.0f);
     assert(!labels64.empty());
@@ -262,7 +274,7 @@ float adapt_d_prime(
 /// through the rotation and is released before the iteration loop starts.
 void setup_train_state(
         TrainState& state,
-        std::vector<int64_t>& labels64,
+        detail::AllocatedVector<int64_t>& labels64,
         std::vector<float>& hassign,
         const SuperKMeansParameters& cp,
         int d,
@@ -341,7 +353,8 @@ void setup_train_state(
     // after the iteration loop.
     state.Y_tilde.resize(static_cast<size_t>(k) * d);
     {
-        std::vector<int> perm(state.n);
+        detail::AllocatedVector<int> perm(
+                state.n, detail::MemoryStlAllocator<int>(state.memory));
         rand_perm(perm.data(), state.n, static_cast<int64_t>(cp.seed) + 1);
         for (int j = 0; j < k; ++j) {
             std::memcpy(
@@ -469,9 +482,10 @@ void SuperKMeans::train_ex(idx_t n, const void* x, NumericType numeric_type) {
                static_cast<idx_t>(k) * cp.min_points_per_centroid);
     }
 
-    TrainState state(d);
-    std::vector<int64_t> labels64;
-    SuperKMeansAssignScratch assign_scratch;
+    TrainState state(d, cp.allocator);
+    detail::AllocatedVector<int64_t> labels64(
+            detail::MemoryStlAllocator<int64_t>(cp.allocator));
+    SuperKMeansAssignScratch assign_scratch(cp.allocator);
     std::vector<float> hassign;
     setup_train_state(state, labels64, hassign, cp, d, k, n, x, numeric_type);
 
@@ -591,7 +605,7 @@ void super_kmeans_assign_iteration(
     // Reuse the caller's scratch when provided (grow-only buffers, so a caller
     // looping over iterations allocates nothing in steady state); otherwise use
     // a local instance for one-shot callers.
-    SuperKMeansAssignScratch local_scratch;
+    SuperKMeansAssignScratch local_scratch(cp.allocator);
     SuperKMeansAssignScratch& s = scratch_in ? *scratch_in : local_scratch;
 
     // PDX-lay out the centroid trailing block once per call.

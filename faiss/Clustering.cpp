@@ -221,8 +221,13 @@ void Clustering::train_impl(
         }
     }
 
-    std::unique_ptr<idx_t[]> assign(new idx_t[nx]);
-    std::unique_ptr<float[]> dis(new float[nx]);
+    detail::AllocatedBuffer<idx_t> assign(nx, &allocator);
+    detail::AllocatedBuffer<float> dis(nx, &allocator);
+    // the index's distance blocks come from the allocator too, when given
+    SearchParameters with_allocator;
+    with_allocator.allocator = &allocator;
+    const SearchParameters* search_params =
+            allocator.allocate != nullptr ? &with_allocator : nullptr;
 
     // remember best iteration for redo
     bool lower_is_better = !is_similarity_metric(index.metric_type);
@@ -271,7 +276,8 @@ void Clustering::train_impl(
             // Fast path for RANDOM initialization - preserves exact original
             // behavior
             if (init_method == ClusteringInitMethod::RANDOM) {
-                std::vector<int> perm(nx);
+                detail::AllocatedVector<int> perm(
+                        nx, detail::MemoryStlAllocator<int>(allocator));
                 rand_perm(perm.data(), nx, actual_seed + 1 + redo * 15486557L);
                 for (size_t i = 0; i < k_to_init; i++) {
                     decode_rows(
@@ -341,7 +347,8 @@ void Clustering::train_impl(
                         reinterpret_cast<const float*>(x),
                         1,
                         dis.get(),
-                        assign.get());
+                        assign.get(),
+                        search_params);
             } else {
                 // search by blocks of decode_block_size vectors
                 for (size_t i0 = 0; i0 < static_cast<size_t>(nx);
@@ -359,7 +366,8 @@ void Clustering::train_impl(
                                 NumericType::Float16,
                                 1,
                                 dis.get() + i0,
-                                assign.get() + i0);
+                                assign.get() + i0,
+                                search_params);
                         continue;
                     }
                     decode_rows(
@@ -369,7 +377,8 @@ void Clustering::train_impl(
                             decode_buffer.data(),
                             1,
                             dis.get() + i0,
-                            assign.get() + i0);
+                            assign.get() + i0,
+                            search_params);
                 }
             }
 

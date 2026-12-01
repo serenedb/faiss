@@ -370,7 +370,8 @@ void exhaustive_inner_product_blas_tiles(
         size_t d,
         size_t nx,
         size_t ny,
-        BlockResultHandler& res) {
+        BlockResultHandler& res,
+        const MemoryAllocator* allocator = nullptr) {
     // BLAS does not like empty matrices
     if (nx == 0 || ny == 0) {
         return;
@@ -379,7 +380,7 @@ void exhaustive_inner_product_blas_tiles(
     /* block sizes */
     const size_t bs_x = distance_compute_blas_query_bs;
     const size_t bs_y = distance_compute_blas_database_bs;
-    std::unique_ptr<float[]> ip_block(new float[bs_x * bs_y]);
+    detail::AllocatedBuffer<float> ip_block(bs_x * bs_y, allocator);
 
     for (size_t i0 = 0; i0 < nx; i0 += bs_x) {
         size_t i1 = i0 + bs_x;
@@ -432,7 +433,8 @@ void exhaustive_L2sqr_blas_tiles(
         size_t nx,
         size_t ny,
         BlockResultHandler& res,
-        const float* y_norms = nullptr) {
+        const float* y_norms = nullptr,
+        const MemoryAllocator* allocator = nullptr) {
     // BLAS does not like empty matrices
     if (nx == 0 || ny == 0) {
         return;
@@ -442,17 +444,15 @@ void exhaustive_L2sqr_blas_tiles(
     const size_t bs_x = distance_compute_blas_query_bs;
     const size_t bs_y = distance_compute_blas_database_bs;
     // const size_t bs_x = 16, bs_y = 16;
-    std::unique_ptr<float[]> ip_block(new float[bs_x * bs_y]);
-    std::unique_ptr<float[]> x_norms(new float[nx]);
-    std::unique_ptr<float[]> del2;
+    detail::AllocatedBuffer<float> ip_block(bs_x * bs_y, allocator);
+    detail::AllocatedBuffer<float> x_norms(nx, allocator);
+    detail::AllocatedBuffer<float> y_norms2(y_norms ? 0 : ny, allocator);
 
     queries.prepare_norms(nx, x_norms.get());
 
     if (!y_norms) {
-        float* y_norms2 = new float[ny];
-        del2.reset(y_norms2);
-        fvec_norms_L2sqr(y_norms2, y, d, ny);
-        y_norms = y_norms2;
+        fvec_norms_L2sqr(y_norms2.get(), y, d, ny);
+        y_norms = y_norms2.get();
     }
 
     for (size_t i0 = 0; i0 < nx; i0 += bs_x) {
@@ -522,9 +522,10 @@ void exhaustive_inner_product_blas(
         size_t d,
         size_t nx,
         size_t ny,
-        BlockResultHandler& res) {
+        BlockResultHandler& res,
+        const MemoryAllocator* allocator) {
     Fp32QueryTiles queries{x, d};
-    exhaustive_inner_product_blas_tiles(queries, y, d, nx, ny, res);
+    exhaustive_inner_product_blas_tiles(queries, y, d, nx, ny, res, allocator);
 }
 
 template <class BlockResultHandler>
@@ -535,9 +536,10 @@ void exhaustive_L2sqr_blas_default_impl(
         size_t nx,
         size_t ny,
         BlockResultHandler& res,
-        const float* y_norms = nullptr) {
+        const float* y_norms = nullptr,
+        const MemoryAllocator* allocator = nullptr) {
     Fp32QueryTiles queries{x, d};
-    exhaustive_L2sqr_blas_tiles(queries, y, d, nx, ny, res, y_norms);
+    exhaustive_L2sqr_blas_tiles(queries, y, d, nx, ny, res, y_norms, allocator);
 }
 
 template <class BlockResultHandler>
@@ -548,8 +550,10 @@ void exhaustive_L2sqr_blas(
         size_t nx,
         size_t ny,
         BlockResultHandler& res,
-        const float* y_norms = nullptr) {
-    exhaustive_L2sqr_blas_default_impl(x, y, d, nx, ny, res, y_norms);
+        const float* y_norms = nullptr,
+        const MemoryAllocator* allocator = nullptr) {
+    exhaustive_L2sqr_blas_default_impl(
+            x, y, d, nx, ny, res, y_norms, allocator);
 }
 
 } // anonymous namespace
@@ -565,7 +569,8 @@ void exhaustive_L2sqr_blas<Top1BlockResultHandler<CMax<float, int64_t>>>(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* y_norms) {
+        const float* y_norms,
+        const MemoryAllocator* allocator) {
     // use a faster fused kernel if available
     if (exhaustive_L2sqr_fused_cmax(x, y, d, nx, ny, res, y_norms)) {
         return;
@@ -577,11 +582,11 @@ void exhaustive_L2sqr_blas<Top1BlockResultHandler<CMax<float, int64_t>>>(
                         SL == SIMDLevel::AVX2 || SL == SIMDLevel::AVX512 ||
                         SL == SIMDLevel::ARM_SVE) {
                     exhaustive_L2sqr_blas_cmax<SL>(
-                            x, y, d, nx, ny, res, y_norms);
+                            x, y, d, nx, ny, res, y_norms, allocator);
                 } else {
                     exhaustive_L2sqr_blas_default_impl<
                             Top1BlockResultHandler<CMax<float, int64_t>>>(
-                            x, y, d, nx, ny, res, y_norms);
+                            x, y, d, nx, ny, res, y_norms, allocator);
                 }
             });
 }
@@ -626,6 +631,7 @@ void exhaustive_L2sqr_blas_fp16<Top1BlockResultHandler<CMax<float, int64_t>>>(
 
 struct Run_search_inner_product {
     using T = void;
+    const MemoryAllocator* allocator = nullptr;
     template <class BlockResultHandler>
     void f(BlockResultHandler& res,
            const float* x,
@@ -641,13 +647,14 @@ struct Run_search_inner_product {
             nx * d < static_cast<size_t>(distance_compute_blas_threshold)) {
             exhaustive_inner_product_seq(x, y, d, nx, ny, res);
         } else {
-            exhaustive_inner_product_blas(x, y, d, nx, ny, res);
+            exhaustive_inner_product_blas(x, y, d, nx, ny, res, allocator);
         }
     }
 };
 
 struct Run_search_L2sqr {
     using T = void;
+    const MemoryAllocator* allocator = nullptr;
     template <class BlockResultHandler>
     void f(BlockResultHandler& res,
            const float* x,
@@ -661,7 +668,7 @@ struct Run_search_L2sqr {
             nx * d < static_cast<size_t>(distance_compute_blas_threshold)) {
             exhaustive_L2sqr_seq(x, y, d, nx, ny, res);
         } else {
-            exhaustive_L2sqr_blas(x, y, d, nx, ny, res, y_norm2);
+            exhaustive_L2sqr_blas(x, y, d, nx, ny, res, y_norm2, allocator);
         }
     }
 };
@@ -878,7 +885,8 @@ void knn_inner_product(
         size_t k,
         float* vals,
         int64_t* ids,
-        const IDSelector* sel) {
+        const IDSelector* sel,
+        const MemoryAllocator* allocator) {
     int64_t imin = 0;
     if (auto selr = dynamic_cast<const IDSelectorRange*>(sel)) {
         imin = std::max(selr->imin, int64_t(0));
@@ -897,7 +905,7 @@ void knn_inner_product(
         knn_db_parallel_impl<CMin<float, int64_t>>(
                 x, y, d, nx, ny, k, vals, ids, nullptr);
     } else {
-        Run_search_inner_product r;
+        Run_search_inner_product r{allocator};
         // @lint-ignore CLANGTIDY facebook-hte-NullableDereference
         dispatch_knn_ResultHandler(
                 nx,
@@ -930,9 +938,11 @@ void knn_inner_product(
         size_t nx,
         size_t ny,
         float_minheap_array_t* res,
-        const IDSelector* sel) {
+        const IDSelector* sel,
+        const MemoryAllocator* allocator) {
     FAISS_THROW_IF_NOT(nx == res->nh);
-    knn_inner_product(x, y, d, nx, ny, res->k, res->val, res->ids, sel);
+    knn_inner_product(
+            x, y, d, nx, ny, res->k, res->val, res->ids, sel, allocator);
 }
 
 void knn_L2sqr(
@@ -945,7 +955,8 @@ void knn_L2sqr(
         float* vals,
         int64_t* ids,
         const float* y_norm2,
-        const IDSelector* sel) {
+        const IDSelector* sel,
+        const MemoryAllocator* allocator) {
     int64_t imin = 0;
     if (auto selr = dynamic_cast<const IDSelectorRange*>(sel)) {
         imin = std::max(selr->imin, int64_t(0));
@@ -963,7 +974,7 @@ void knn_L2sqr(
         knn_db_parallel_impl<CMax<float, int64_t>>(
                 x, y, d, nx, ny, k, vals, ids, y_norm2);
     } else {
-        Run_search_L2sqr r;
+        Run_search_L2sqr r{allocator};
         // @lint-ignore CLANGTIDY facebook-hte-NullableDereference
         dispatch_knn_ResultHandler(
                 nx, vals, ids, k, METRIC_L2, sel, r, x, y, d, nx, ny, y_norm2);
@@ -986,9 +997,21 @@ void knn_L2sqr(
         size_t ny,
         float_maxheap_array_t* res,
         const float* y_norm2,
-        const IDSelector* sel) {
+        const IDSelector* sel,
+        const MemoryAllocator* allocator) {
     FAISS_THROW_IF_NOT(res->nh == nx);
-    knn_L2sqr(x, y, d, nx, ny, res->k, res->val, res->ids, y_norm2, sel);
+    knn_L2sqr(
+            x,
+            y,
+            d,
+            nx,
+            ny,
+            res->k,
+            res->val,
+            res->ids,
+            y_norm2,
+            sel,
+            allocator);
 }
 
 namespace {

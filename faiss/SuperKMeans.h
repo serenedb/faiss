@@ -106,11 +106,19 @@ struct SuperKMeans {
 /// Reusable scratch for super_kmeans_assign_iteration; pass one instance across
 /// a loop of calls to avoid reallocating (buffers grow only as needed).
 struct SuperKMeansAssignScratch {
-    std::vector<float> Y_trail; // (k, d_trail) row-major, input to pdxify
-    std::vector<float> Y_pdx;   // PDX-laid-out trailing block
-    std::vector<float> x_norms_partial; // ||X[i, 0:d_prime]||^2
-    std::vector<float> y_norms_partial; // ||Y[j, 0:d_prime]||^2
-    std::vector<float> partial_ip;      // partial-GEMM tile buffer
+    explicit SuperKMeansAssignScratch(const MemoryAllocator& memory = {})
+            : Y_trail(detail::MemoryStlAllocator<float>(memory)),
+              Y_pdx(detail::MemoryStlAllocator<float>(memory)),
+              x_norms_partial(detail::MemoryStlAllocator<float>(memory)),
+              y_norms_partial(detail::MemoryStlAllocator<float>(memory)),
+              partial_ip(detail::MemoryStlAllocator<float>(memory)) {}
+
+    detail::AllocatedVector<float>
+            Y_trail; // (k, d_trail) row-major, input to pdxify
+    detail::AllocatedVector<float> Y_pdx; // PDX-laid-out trailing block
+    detail::AllocatedVector<float> x_norms_partial; // ||X[i, 0:d_prime]||^2
+    detail::AllocatedVector<float> y_norms_partial; // ||Y[j, 0:d_prime]||^2
+    detail::AllocatedVector<float> partial_ip;      // partial-GEMM tile buffer
 };
 
 /// One SuperKMeans iter-1+ assignment pass: partial GEMM over the front
