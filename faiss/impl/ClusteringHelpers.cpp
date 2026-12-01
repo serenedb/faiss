@@ -35,8 +35,8 @@ constexpr size_t fp16_parallel_threshold = size_t(1) << 16;
 /** Shared body of compute_centroids and compute_centroids_fp16.
  *
  * `add_row(i, w, c, scratch)` adds training vector i to the fp32 vector c,
- * scaled by *w when w is not null. `scratch` is a per-thread buffer of d
- * floats.
+ * scaled by *w when w is not null. `scratch` is a per-thread buffer of
+ * `scratch_size` floats from `allocator`.
  */
 template <class AddRow>
 void compute_centroids_impl(
@@ -48,6 +48,8 @@ void compute_centroids_impl(
         const float* weights,
         float* hassign,
         float* centroids,
+        size_t scratch_size,
+        const MemoryAllocator* allocator,
         const AddRow& add_row) {
     k -= k_frozen;
     centroids += k_frozen * d;
@@ -64,7 +66,7 @@ void compute_centroids_impl(
         // this thread is taking care of centroids c0:c1
         size_t c0 = (k * rank) / nt;
         size_t c1 = (k * (rank + 1)) / nt;
-        std::vector<float> scratch(d);
+        AllocatedBuffer<float> scratch(scratch_size, allocator);
 
         for (size_t i = 0; i < n; i++) {
             int64_t ci = assign[i];
@@ -77,7 +79,7 @@ void compute_centroids_impl(
                 ci < static_cast<int64_t>(c1)) {
                 const float* w = weights ? weights + i : nullptr;
                 hassign[ci] += w ? *w : 1.0f;
-                add_row(i, w, centroids + ci * d, scratch.data());
+                add_row(i, w, centroids + ci * d, scratch.get());
             }
         }
     }
@@ -183,7 +185,8 @@ void compute_centroids(
         const int64_t* assign,
         const float* weights,
         float* hassign,
-        float* centroids) {
+        float* centroids,
+        const MemoryAllocator* allocator) {
     const size_t line_size = codec ? codec->sa_code_size() : d * sizeof(float);
     compute_centroids_impl(
             d,
@@ -194,6 +197,8 @@ void compute_centroids(
             weights,
             hassign,
             centroids,
+            codec ? d : 0,
+            allocator,
             [&](size_t i, const float* w, float* c, float* scratch) {
                 const float* xi;
                 if (!codec) {
@@ -235,6 +240,8 @@ void compute_centroids_fp16(
                 weights,
                 hassign,
                 centroids,
+                0,
+                nullptr,
                 [&](size_t i, const float* w, float* c, float* /*scratch*/) {
                     // x * 1.0f is exact, so unweighted sums match the
                     // fp32 path.

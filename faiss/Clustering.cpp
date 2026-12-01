@@ -31,7 +31,13 @@ namespace faiss {
 Clustering::Clustering(int d_, int k_) : d(d_), k(k_) {}
 
 Clustering::Clustering(int d_, int k_, const ClusteringParameters& cp)
-        : ClusteringParameters(cp), d(d_), k(k_) {}
+        : ClusteringParameters(cp),
+          d(d_),
+          k(k_),
+          centroids(detail::MemoryStlAllocator<float>(allocator)),
+          iteration_stats(
+                  detail::MemoryStlAllocator<ClusteringIterationStats>(
+                          allocator)) {}
 
 void Clustering::post_process_centroids() {
     if (spherical) {
@@ -221,14 +227,21 @@ void Clustering::train_impl(
         }
     }
 
-    std::unique_ptr<idx_t[]> assign(new idx_t[nx]);
-    std::unique_ptr<float[]> dis(new float[nx]);
+    detail::AllocatedBuffer<idx_t> assign(nx, &allocator);
+    detail::AllocatedBuffer<float> dis(nx, &allocator);
+    // the index's distance blocks come from the allocator too, when given
+    SearchParameters with_allocator;
+    with_allocator.allocator = &allocator;
+    const SearchParameters* search_params =
+            allocator.allocate != nullptr ? &with_allocator : nullptr;
 
     // remember best iteration for redo
     bool lower_is_better = !is_similarity_metric(index.metric_type);
     float best_obj = lower_is_better ? HUGE_VALF : -HUGE_VALF;
-    std::vector<ClusteringIterationStats> best_iteration_stats;
-    std::vector<float> best_centroids;
+    detail::AllocatedVector<ClusteringIterationStats> best_iteration_stats(
+            (detail::MemoryStlAllocator<ClusteringIterationStats>(allocator)));
+    detail::AllocatedVector<float> best_centroids(
+            (detail::MemoryStlAllocator<float>(allocator)));
 
     // support input centroids
 
@@ -254,9 +267,10 @@ void Clustering::train_impl(
     const uint64_t actual_seed = detail::get_actual_rng_seed(seed);
 
     // temporary buffer to decode codec-encoded vectors during the optimization
-    std::vector<float> decode_buffer(
+    detail::AllocatedVector<float> decode_buffer(
             codec ? d * std::min(static_cast<size_t>(nx), decode_block_size)
-                  : 0);
+                  : 0,
+            detail::MemoryStlAllocator<float>(allocator));
 
     for (int redo = 0; redo < nredo; redo++) {
         if (verbose && nredo > 1) {
@@ -271,7 +285,8 @@ void Clustering::train_impl(
             // Fast path for RANDOM initialization - preserves exact original
             // behavior
             if (init_method == ClusteringInitMethod::RANDOM) {
-                std::vector<int> perm(nx);
+                detail::AllocatedVector<int> perm(
+                        nx, detail::MemoryStlAllocator<int>(allocator));
                 rand_perm(perm.data(), nx, actual_seed + 1 + redo * 15486557L);
                 for (size_t i = 0; i < k_to_init; i++) {
                     decode_rows(
@@ -295,7 +310,8 @@ void Clustering::train_impl(
                             n_input_centroids > 0 ? centroids.data() : nullptr);
                 } else {
                     const float* x_float = nullptr;
-                    std::vector<float> x_decoded;
+                    detail::AllocatedVector<float> x_decoded(
+                            (detail::MemoryStlAllocator<float>(allocator)));
 
                     if (!encoded) {
                         x_float = reinterpret_cast<const float*>(x);
@@ -341,7 +357,8 @@ void Clustering::train_impl(
                         reinterpret_cast<const float*>(x),
                         1,
                         dis.get(),
-                        assign.get());
+                        assign.get(),
+                        search_params);
             } else {
                 // search by blocks of decode_block_size vectors
                 for (size_t i0 = 0; i0 < static_cast<size_t>(nx);
@@ -359,7 +376,8 @@ void Clustering::train_impl(
                                 NumericType::Float16,
                                 1,
                                 dis.get() + i0,
-                                assign.get() + i0);
+                                assign.get() + i0,
+                                search_params);
                         continue;
                     }
                     decode_rows(
@@ -369,7 +387,8 @@ void Clustering::train_impl(
                             decode_buffer.data(),
                             1,
                             dis.get() + i0,
-                            assign.get() + i0);
+                            assign.get() + i0,
+                            search_params);
                 }
             }
 
@@ -383,7 +402,8 @@ void Clustering::train_impl(
             }
 
             // update the centroids
-            std::vector<float> hassign(k);
+            detail::AllocatedVector<float> hassign(
+                    k, detail::MemoryStlAllocator<float>(allocator));
 
             size_t k_frozen = frozen_centroids ? n_input_centroids : 0;
             if (fp16) {
@@ -408,7 +428,8 @@ void Clustering::train_impl(
                         assign.get(),
                         weights,
                         hassign.data(),
-                        centroids.data());
+                        centroids.data(),
+                        &allocator);
             }
 
             int nsplit = detail::split_clusters(
@@ -419,7 +440,8 @@ void Clustering::train_impl(
                     obj,
                     (getmillisecs() - t0) / 1000.0,
                     t_search_tot / 1000,
-                    imbalance_factor(nx, static_cast<int>(k), assign.get()),
+                    imbalance_factor(
+                            nx, static_cast<int>(k), assign.get(), &allocator),
                     nsplit};
             iteration_stats.push_back(stats);
 
@@ -629,7 +651,7 @@ void ProgressiveDimClustering::train(
 
         clus.train(n, xsub.data(), *clustering_index.get());
 
-        centroids = clus.centroids;
+        centroids.assign(clus.centroids.begin(), clus.centroids.end());
         iteration_stats.insert(
                 iteration_stats.end(),
                 clus.iteration_stats.begin(),

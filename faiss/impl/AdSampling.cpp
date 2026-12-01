@@ -86,16 +86,26 @@ double chi2_quantile_wh(int p, double alpha) {
     return p * t * t * t;
 }
 
-std::vector<float> precompute_ad_thresholds(int d, double epsilon) {
+static void check_ad_threshold_args(int d, double epsilon) {
     FAISS_THROW_IF_NOT_MSG(
             epsilon > 0.0 && epsilon < 1.0,
             "precompute_ad_thresholds: epsilon must be in (0, 1)");
     FAISS_THROW_IF_NOT_MSG(
             d > 0, "precompute_ad_thresholds: d must be positive");
-    std::vector<float> coeff(d + 1);
+}
+
+void precompute_ad_thresholds(int d, double epsilon, float* coeff) {
+    check_ad_threshold_args(d, epsilon);
+    coeff[0] = 0.0f;
     for (int p = 1; p <= d; p++) {
         coeff[p] = static_cast<float>(chi2_quantile_wh(p, 1.0 - epsilon) / d);
     }
+}
+
+std::vector<float> precompute_ad_thresholds(int d, double epsilon) {
+    check_ad_threshold_args(d, epsilon);
+    std::vector<float> coeff(d + 1);
+    precompute_ad_thresholds(d, epsilon, coeff.data());
     return coeff;
 }
 

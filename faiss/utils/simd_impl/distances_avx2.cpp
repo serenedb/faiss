@@ -1230,7 +1230,8 @@ void exhaustive_L2sqr_blas_cmax_avx2(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* y_norms) {
+        const float* y_norms,
+        const MemoryAllocator* allocator = nullptr) {
     // BLAS does not like empty matrices
     if (nx == 0 || ny == 0) {
         return;
@@ -1240,17 +1241,15 @@ void exhaustive_L2sqr_blas_cmax_avx2(
     const size_t bs_x = distance_compute_blas_query_bs;
     const size_t bs_y = distance_compute_blas_database_bs;
     // const size_t bs_x = 16, bs_y = 16;
-    std::unique_ptr<float[]> ip_block(new float[bs_x * bs_y]);
-    std::unique_ptr<float[]> x_norms(new float[nx]);
-    std::unique_ptr<float[]> del2;
+    detail::AllocatedBuffer<float> ip_block(bs_x * bs_y, allocator);
+    detail::AllocatedBuffer<float> x_norms(nx, allocator);
+    detail::AllocatedBuffer<float> y_norms2(y_norms ? 0 : ny, allocator);
 
     queries.prepare_norms(nx, x_norms.get());
 
     if (!y_norms) {
-        float* y_norms2 = new float[ny];
-        del2.reset(y_norms2);
-        fvec_norms_L2sqr(y_norms2, y, d, ny);
-        y_norms = y_norms2;
+        fvec_norms_L2sqr(y_norms2.get(), y, d, ny);
+        y_norms = y_norms2.get();
     }
 
     for (size_t i0 = 0; i0 < nx; i0 += bs_x) {
@@ -1448,9 +1447,11 @@ void exhaustive_L2sqr_blas_cmax<SIMDLevel::AVX2>(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* y_norms) {
+        const float* y_norms,
+        const MemoryAllocator* allocator) {
     Fp32QueryTiles queries{x, d};
-    exhaustive_L2sqr_blas_cmax_avx2(queries, y, d, nx, ny, res, y_norms);
+    exhaustive_L2sqr_blas_cmax_avx2(
+            queries, y, d, nx, ny, res, y_norms, allocator);
 }
 
 template <>

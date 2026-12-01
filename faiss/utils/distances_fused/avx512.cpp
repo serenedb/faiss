@@ -233,30 +233,28 @@ void exhaustive_L2sqr_fused_cmax(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* __restrict y_norms) {
+        const float* __restrict y_norms,
+        const MemoryAllocator* allocator) {
     // BLAS does not like empty matrices
     if (nx == 0 || ny == 0) {
         return;
     }
 
     // compute norms for y
-    std::unique_ptr<float[]> del2;
+    detail::AllocatedBuffer<float> y_norms2(y_norms ? 0 : ny, allocator);
     if (!y_norms) {
-        float* y_norms2 = new float[ny];
-        del2.reset(y_norms2);
-
         for (size_t i = 0; i < ny; i++) {
             y_norms2[i] = l2_sqr<DIM>(y + i * DIM);
         }
 
-        y_norms = y_norms2;
+        y_norms = y_norms2.get();
     }
 
     // initialize res
     res.begin_multiple(0, nx);
 
     // transpose y
-    std::vector<float> y_transposed(DIM * ny);
+    detail::AllocatedBuffer<float> y_transposed(DIM * ny, allocator);
     for (size_t j = 0; j < DIM; j++) {
         for (size_t i = 0; i < ny; i++) {
             y_transposed[j * ny + i] = y[j + i * DIM];
@@ -268,12 +266,12 @@ void exhaustive_L2sqr_fused_cmax(
 #pragma omp parallel for schedule(FAISS_OMP_DYNAMIC)
     for (idx_t i = 0; i < nx_p; i += NX_POINTS_PER_LOOP) {
         kernel<DIM, NX_POINTS_PER_LOOP, NY_POINTS_PER_LOOP>(
-                x, y, y_transposed.data(), ny, res, y_norms, i);
+                x, y, y_transposed.get(), ny, res, y_norms, i);
     }
 
     for (size_t i = nx_p; i < nx; i++) {
         kernel<DIM, 1, NY_POINTS_PER_LOOP>(
-                x, y, y_transposed.data(), ny, res, y_norms, i);
+                x, y, y_transposed.get(), ny, res, y_norms, i);
     }
 
     // Does nothing for Top1BlockResultHandler, but
@@ -292,16 +290,17 @@ bool exhaustive_L2sqr_fused_cmax<SIMDLevel::AVX512>(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* y_norms) {
+        const float* y_norms,
+        const MemoryAllocator* allocator) {
     // process only cases with certain dimensionalities
 
-#define DISPATCH(DIM, NX_POINTS_PER_LOOP, NY_POINTS_PER_LOOP)    \
-    case DIM: {                                                  \
-        exhaustive_L2sqr_fused_cmax<                             \
-                DIM,                                             \
-                NX_POINTS_PER_LOOP,                              \
-                NY_POINTS_PER_LOOP>(x, y, nx, ny, res, y_norms); \
-        return true;                                             \
+#define DISPATCH(DIM, NX_POINTS_PER_LOOP, NY_POINTS_PER_LOOP)               \
+    case DIM: {                                                             \
+        exhaustive_L2sqr_fused_cmax<                                        \
+                DIM,                                                        \
+                NX_POINTS_PER_LOOP,                                         \
+                NY_POINTS_PER_LOOP>(x, y, nx, ny, res, y_norms, allocator); \
+        return true;                                                        \
     }
 
     switch (d) {

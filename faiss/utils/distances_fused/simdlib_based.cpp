@@ -23,19 +23,20 @@ bool exhaustive_L2sqr_fused_cmax<SIMDLevel::AVX2>(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* y_norms) {
+        const float* y_norms,
+        const MemoryAllocator* allocator) {
     // Process only cases with certain dimensionalities.
     // An acceptable dimensionality value is limited by the number of
     // available registers.
 
-#define DISPATCH(DIM, NX_POINTS_PER_LOOP, NY_POINTS_PER_LOOP) \
-    case DIM: {                                               \
-        exhaustive_L2sqr_fused_cmax<                          \
-                DIM,                                          \
-                NX_POINTS_PER_LOOP,                           \
-                NY_POINTS_PER_LOOP,                           \
-                SIMDLevel::AVX2>(x, y, nx, ny, res, y_norms); \
-        return true;                                          \
+#define DISPATCH(DIM, NX_POINTS_PER_LOOP, NY_POINTS_PER_LOOP)              \
+    case DIM: {                                                            \
+        exhaustive_L2sqr_fused_cmax<                                       \
+                DIM,                                                       \
+                NX_POINTS_PER_LOOP,                                        \
+                NY_POINTS_PER_LOOP,                                        \
+                SIMDLevel::AVX2>(x, y, nx, ny, res, y_norms, allocator); \
+        return true;                                                       \
     }
 
     // faiss/benchs/bench_quantizer.py was used for benchmarking
