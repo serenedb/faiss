@@ -178,7 +178,7 @@ void ResidualQuantizer::train(size_t n, const float* x) {
                     train_residuals.size() / d,
                     train_residuals.data(),
                     *assign_index.get());
-            cur_codebooks.swap(clus.centroids);
+            cur_codebooks.assign(clus.centroids.begin(), clus.centroids.end());
             assign_index->reset();
             obj = clus.iteration_stats.back().obj;
         } else { // progressive dim clustering

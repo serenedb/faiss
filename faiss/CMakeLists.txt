@@ -315,6 +315,7 @@ set(FAISS_HEADERS
   impl/fast_scan/LookupTableScaler.h
   impl/fast_scan/FastScanDistancePostProcessing.h
   impl/maybe_owned_vector.h
+  impl/MemoryAllocator.h
   impl/NNDescent.h
   impl/NSG.h
   impl/pipnn/HashPrune.h

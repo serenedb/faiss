@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 
+#include <faiss/impl/MemoryAllocator.h>
 #include <faiss/impl/platform_macros.h>
 #include <faiss/utils/Heap.h>
 #include <faiss/utils/simd_levels.h>
@@ -386,6 +387,7 @@ FAISS_API extern int distance_compute_min_k_reservoir;
  * @param x    query vectors, size nx * d
  * @param y    database vectors, size ny * d
  * @param res  result heap structure, which also provides k. Sorted on output
+ * @param allocator  (optional) where the BLAS distance block comes from
  */
 void knn_inner_product(
         const float* x,
@@ -394,7 +396,8 @@ void knn_inner_product(
         size_t nx,
         size_t ny,
         float_minheap_array_t* res,
-        const IDSelector* sel = nullptr);
+        const IDSelector* sel = nullptr,
+        const MemoryAllocator* allocator = nullptr);
 
 /**  Return the k nearest neighbors of each of the nx vectors x among the ny
  *  vector y, for the inner product metric.
@@ -403,6 +406,7 @@ void knn_inner_product(
  * @param y    database vectors, size ny * d
  * @param distances  output distances, size nq * k
  * @param indexes    output vector ids, size nq * k
+ * @param allocator  (optional) where the BLAS distance block comes from
  */
 void knn_inner_product(
         const float* x,
@@ -413,7 +417,8 @@ void knn_inner_product(
         size_t k,
         float* distances,
         int64_t* indexes,
-        const IDSelector* sel = nullptr);
+        const IDSelector* sel = nullptr,
+        const MemoryAllocator* allocator = nullptr);
 
 /** Return the k nearest neighbors of each of the nx vectors x among the ny
  *  vector y, for the L2 distance
@@ -422,6 +427,8 @@ void knn_inner_product(
  * @param res  result heap structure, which also provides k. Sorted on output
  * @param y_norm2    (optional) norms for the y vectors (nullptr or size ny)
  * @param sel  search in this subset of vectors
+ * @param allocator  (optional) where the BLAS distance block and norms come
+ *                   from
  */
 void knn_L2sqr(
         const float* x,
@@ -431,7 +438,8 @@ void knn_L2sqr(
         size_t ny,
         float_maxheap_array_t* res,
         const float* y_norm2 = nullptr,
-        const IDSelector* sel = nullptr);
+        const IDSelector* sel = nullptr,
+        const MemoryAllocator* allocator = nullptr);
 
 /**  Return the k nearest neighbors of each of the nx vectors x among the ny
  *  vector y, for the L2 distance
@@ -442,6 +450,8 @@ void knn_L2sqr(
  * @param indexes    output vector ids, size nq * k
  * @param y_norm2    (optional) norms for the y vectors (nullptr or size ny)
  * @param sel  search in this subset of vectors
+ * @param allocator  (optional) where the BLAS distance block and norms come
+ *                   from
  */
 void knn_L2sqr(
         const float* x,
@@ -453,7 +463,8 @@ void knn_L2sqr(
         float* distances,
         int64_t* indexes,
         const float* y_norm2 = nullptr,
-        const IDSelector* sel = nullptr);
+        const IDSelector* sel = nullptr,
+        const MemoryAllocator* allocator = nullptr);
 
 /** knn_inner_product for packed IEEE binary16 queries (x: nx * d uint16_t).
  *
