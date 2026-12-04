@@ -6,9 +6,6 @@
  */
 
 #include <faiss/IndexFlat.h>
-#include <faiss/IndexIVFFlat.h>
-#include <faiss/IndexIVFPQ.h>
-#include <faiss/IndexScalarQuantizer.h>
 #include <faiss/gpu/GpuIndex.h>
 #include <faiss/gpu/GpuResources.h>
 #include <faiss/gpu/impl/IndexUtils.h>
@@ -853,10 +850,6 @@ bool isGpuIndexImplemented(faiss::Index* index) {
     } while (false)
 
     CHECK_INDEX(faiss::IndexFlat);
-    // FIXME: do we want recursive checking of the IVF quantizer?
-    CHECK_INDEX(faiss::IndexIVFFlat);
-    CHECK_INDEX(faiss::IndexIVFPQ);
-    CHECK_INDEX(faiss::IndexIVFScalarQuantizer);
 
     return false;
 }
