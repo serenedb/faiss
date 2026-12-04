@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include <faiss/impl/MemoryAllocator.h>
 #include <faiss/impl/platform_macros.h>
 #include <faiss/utils/Heap.h>
 
@@ -65,8 +66,13 @@ void reflection(const float* u, float* x, size_t n, size_t d, size_t nu);
 
 /** compute the Q of the QR decomposition for m > n
  * @param a   size n * m: input matrix and output Q
+ * @param allocator  (optional) where the working buffers come from
  */
-void matrix_qr(int m, int n, float* a);
+void matrix_qr(
+        int m,
+        int n,
+        float* a,
+        const MemoryAllocator* allocator = nullptr);
 
 /** distances are supposed to be sorted. Sorts indices with same distance*/
 void ranklist_handle_ties(int k, int64_t* idx, const float* dis);
@@ -99,8 +105,12 @@ size_t merge_result_table_with(
         int64_t translation = 0);
 
 /// a balanced assignment has a IF of 1, a completely unbalanced assignment has
-/// an IF = k.
-double imbalance_factor(int64_t n, int k, const int64_t* assign);
+/// an IF = k. The histogram comes from `allocator` (null: operator new).
+double imbalance_factor(
+        int64_t n,
+        int k,
+        const int64_t* assign,
+        const MemoryAllocator* allocator = nullptr);
 
 /// same, takes a histogram as input
 double imbalance_factor(int k, const int64_t* hist);

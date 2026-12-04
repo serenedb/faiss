@@ -20,7 +20,8 @@ bool exhaustive_L2sqr_fused_cmax<SIMDLevel::NONE>(
         size_t,
         size_t,
         Top1BlockResultHandler<CMax<float, int64_t>>&,
-        const float*) {
+        const float*,
+        const MemoryAllocator*) {
     return false;
 }
 
@@ -33,7 +34,8 @@ bool exhaustive_L2sqr_fused_cmax<SIMDLevel::RISCV_RVV>(
         size_t,
         size_t,
         Top1BlockResultHandler<CMax<float, int64_t>>&,
-        const float*) {
+        const float*,
+        const MemoryAllocator*) {
     return false;
 }
 #endif // COMPILE_SIMD_RISCV_RVV
@@ -45,7 +47,8 @@ bool exhaustive_L2sqr_fused_cmax(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* y_norms) {
+        const float* y_norms,
+        const MemoryAllocator* allocator) {
     if (nx == 0 || ny == 0) {
         // nothing to do
         return true;
@@ -54,7 +57,7 @@ bool exhaustive_L2sqr_fused_cmax(
     return with_selected_simd_levels<AVAILABLE_SIMD_LEVELS_BASE>(
             [&]<SIMDLevel SL>() {
                 return exhaustive_L2sqr_fused_cmax<SL>(
-                        x, y, d, nx, ny, res, y_norms);
+                        x, y, d, nx, ny, res, y_norms, allocator);
             });
 }
 
