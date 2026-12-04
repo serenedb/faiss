@@ -163,7 +163,6 @@ __launch_bounds__(TILE_SIZE* TILE_SIZE) __global__ void generalDistance(
             idx_t remainder = query.getSize(1) - limit;
 
             // thread (y, x) does (query y, vec x)
-#pragma unroll
             for (idx_t i = 0; i < remainder; ++i) {
                 acc.handle(
                         ConvertTo<float>::to(queryTileBase[i]),
