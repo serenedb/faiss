@@ -85,8 +85,9 @@ struct ClusteringParameters {
     /// than a silent downgrade to vanilla Clustering.
     bool use_super_kmeans = false;
 
-    /// Where the per-point working buffers and the searches' distance blocks
-    /// come from; null functions use operator new and delete.
+    /// Where the working buffers, the searches' distance blocks and, for the
+    /// value passed to a constructor, the centroids and iteration stats come
+    /// from; null functions use operator new and delete.
     MemoryAllocator allocator;
 };
 
@@ -118,10 +119,10 @@ struct Clustering : ClusteringParameters {
      * if centroids are set on input to train, they will be used as
      * initialization
      */
-    std::vector<float> centroids;
+    detail::AllocatedVector<float> centroids;
 
     /// stats at every iteration of clustering
-    std::vector<ClusteringIterationStats> iteration_stats;
+    detail::AllocatedVector<ClusteringIterationStats> iteration_stats;
 
     Clustering(int d, int k);
     Clustering(int d, int k, const ClusteringParameters& cp);

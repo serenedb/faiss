@@ -51,8 +51,17 @@ namespace faiss {
  * PQ implementation
  *********************************************/
 
-ProductQuantizer::ProductQuantizer(size_t d_in, size_t M_in, size_t nbits_in)
-        : Quantizer(d_in, 0), M(M_in), nbits(nbits_in), assign_index(nullptr) {
+ProductQuantizer::ProductQuantizer(
+        size_t d_in,
+        size_t M_in,
+        size_t nbits_in,
+        const MemoryAllocator& allocator)
+        : Quantizer(d_in, 0),
+          M(M_in),
+          nbits(nbits_in),
+          assign_index(nullptr),
+          centroids(detail::MemoryStlAllocator<float>(allocator)) {
+    cp.allocator = allocator;
     set_derived_values();
 }
 
@@ -141,7 +150,7 @@ void ProductQuantizer::train(size_t n, const float* x) {
             }
         }
 
-        std::unique_ptr<float[]> xslice(new float[n * dsub]);
+        detail::AllocatedBuffer<float> xslice(n * dsub, &cp.allocator);
         for (size_t m = 0; m < M; m++) {
             for (size_t j = 0; j < n; j++)
                 memcpy(xslice.get() + j * dsub,
@@ -209,10 +218,12 @@ void ProductQuantizer::train(size_t n, const float* x) {
 namespace {
 
 template <class PQEncoder, SIMDLevel SL>
-void compute_1_code(const ProductQuantizer& pq, const float* x, uint8_t* code) {
-    std::vector<float> distances(pq.ksub);
-
-    // It seems to be meaningless to allocate std::vector<float> distances.
+void compute_1_code(
+        const ProductQuantizer& pq,
+        const float* x,
+        uint8_t* code,
+        float* distances) {
+    // It seems to be meaningless to fill a buffer of pq.ksub distances.
     // But it is done in order to cope the ineffectiveness of the way
     // the compiler generates the code. Basically, doing something like
     //
@@ -244,9 +255,8 @@ void compute_1_code(const ProductQuantizer& pq, const float* x, uint8_t* code) {
     //
     // So, the baseline is faster. This is because of the vectorization.
     // I suppose that the branch predictor might affect the performance as well.
-    // So, the buffer is allocated, but it might be unused in
-    // manually optimized code. Let's hope that the compiler is smart enough to
-    // get rid of std::vector allocation in such a case.
+    // So, the buffer is passed, but it might be unused in
+    // manually optimized code.
 
     PQEncoder encoder(code, pq.nbits);
     for (size_t m = 0; m < pq.M; m++) {
@@ -256,7 +266,7 @@ void compute_1_code(const ProductQuantizer& pq, const float* x, uint8_t* code) {
         if (pq.transposed_centroids.empty()) {
             // the regular version
             idxm = fvec_L2sqr_ny_nearest<SL>(
-                    distances.data(),
+                    distances,
                     xsub,
                     pq.get_centroids(m, 0),
                     pq.dsub,
@@ -264,7 +274,7 @@ void compute_1_code(const ProductQuantizer& pq, const float* x, uint8_t* code) {
         } else {
             // transposed centroids are available, use'em
             idxm = fvec_L2sqr_ny_nearest_y_transposed<SL>(
-                    distances.data(),
+                    distances,
                     xsub,
                     pq.transposed_centroids.data() + m * pq.ksub,
                     pq.centroids_sq_lengths.data() + m * pq.ksub,
@@ -277,24 +287,34 @@ void compute_1_code(const ProductQuantizer& pq, const float* x, uint8_t* code) {
     }
 }
 
-} // namespace
-
-void ProductQuantizer::compute_code(const float* x, uint8_t* code) const {
+/// compute_code with a caller's buffer of pq.ksub distances
+void compute_code_with(
+        const ProductQuantizer& pq,
+        const float* x,
+        uint8_t* code,
+        float* distances) {
     with_simd_level_with_sve([&]<SIMDLevel SL>() {
-        switch (nbits) {
+        switch (pq.nbits) {
             case 8:
-                compute_1_code<PQEncoder8, SL>(*this, x, code);
+                compute_1_code<PQEncoder8, SL>(pq, x, code, distances);
                 break;
 
             case 16:
-                compute_1_code<PQEncoder16, SL>(*this, x, code);
+                compute_1_code<PQEncoder16, SL>(pq, x, code, distances);
                 break;
 
             default:
-                compute_1_code<PQEncoderGeneric, SL>(*this, x, code);
+                compute_1_code<PQEncoderGeneric, SL>(pq, x, code, distances);
                 break;
         }
     }); // with_simd_level_with_sve
+}
+
+} // namespace
+
+void ProductQuantizer::compute_code(const float* x, uint8_t* code) const {
+    detail::AllocatedBuffer<float> distances(ksub, &cp.allocator);
+    compute_code_with(*this, x, code, distances.get());
 }
 
 template <class PQDecoder>
@@ -365,8 +385,8 @@ void ProductQuantizer::compute_codes_with_assign_index(
         assign_index->add(ksub, get_centroids(m, 0));
         size_t bs = 65536;
 
-        std::unique_ptr<float[]> xslice(new float[bs * dsub]);
-        std::unique_ptr<idx_t[]> assign(new idx_t[bs]);
+        detail::AllocatedBuffer<float> xslice(bs * dsub, &cp.allocator);
+        detail::AllocatedBuffer<idx_t> assign(bs, &cp.allocator);
 
         for (size_t i0 = 0; i0 < n; i0 += bs) {
             size_t i1 = std::min(i0 + bs, n);
@@ -422,13 +442,13 @@ void ProductQuantizer::compute_codes(const float* x, uint8_t* codes, size_t n)
 
     int64_t n_signed = n;
     if (dsub < 16) { // simple direct computation
-
-// #pragma omp parallel for
+        detail::AllocatedBuffer<float> distances(ksub, &cp.allocator);
         for (int64_t i = 0; i < n_signed; i++)
-            compute_code(x + i * d, codes + i * code_size);
+            compute_code_with(
+                    *this, x + i * d, codes + i * code_size, distances.get());
 
     } else { // worthwhile to use BLAS
-        std::unique_ptr<float[]> dis_tables(new float[n * ksub * M]);
+        detail::AllocatedBuffer<float> dis_tables(n * ksub * M, &cp.allocator);
         compute_distance_tables(n, x, dis_tables.get());
 
 // #pragma omp parallel for

@@ -17,7 +17,6 @@
 #include <vector>
 
 #include <faiss/SuperKMeans.h>
-#include <faiss/VectorTransform.h>
 #include <faiss/impl/AdSampling.h>
 #include <faiss/impl/ClusteringHelpers.h>
 #include <faiss/impl/FaissAssert.h>
@@ -51,6 +50,19 @@ int sgemm_(
         float* beta,
         float* c,
         FINTEGER* ldc);
+
+int sgemv_(
+        const char* trans,
+        FINTEGER* m,
+        FINTEGER* n,
+        const float* alpha,
+        const float* a,
+        FINTEGER* lda,
+        const float* x,
+        FINTEGER* incx,
+        const float* beta,
+        float* y,
+        FINTEGER* incy);
 }
 
 namespace faiss {
@@ -58,12 +70,13 @@ namespace faiss {
 namespace {
 
 struct TrainState {
-    /// Orthogonal rotation. Train in rotated space (X_tilde = X * R);
-    /// un-rotate centroids before return.
-    std::unique_ptr<faiss::VectorTransform> R;
-
     /// Where the per-point buffers below come from.
     MemoryAllocator memory;
+
+    /// Orthogonal (d, d) rotation: cp.rotation, or R_random. Train in rotated
+    /// space (X_tilde = X * R^T); un-rotate centroids before return.
+    const float* R = nullptr;
+    detail::AllocatedVector<float> R_random;
 
     detail::AllocatedVector<float> X_tilde; // (n, d) row-major
     int n = 0;
@@ -75,33 +88,93 @@ struct TrainState {
     int d_prime = 0;
 
     /// ADSampling threshold table; size d+1.
-    std::vector<float> ad_coeff;
+    detail::AllocatedVector<float> ad_coeff;
 
     /// Counter for the verbose-mode "low pruning" warning.
     int low_pruning_streak = 0;
     bool low_pruning_warning_printed = false;
 
-    TrainState(int d, const MemoryAllocator& memory)
-            : R(std::make_unique<faiss::RandomRotationMatrix>(d, d)),
-              memory(memory),
+    explicit TrainState(const MemoryAllocator& memory)
+            : memory(memory),
+              R_random(detail::MemoryStlAllocator<float>(memory)),
               X_tilde(detail::MemoryStlAllocator<float>(memory)),
               Y_tilde(detail::MemoryStlAllocator<float>(memory)),
               assignments(detail::MemoryStlAllocator<int32_t>(memory)),
-              best_dists(detail::MemoryStlAllocator<float>(memory)) {}
+              best_dists(detail::MemoryStlAllocator<float>(memory)),
+              ad_coeff(detail::MemoryStlAllocator<float>(memory)) {}
 };
+
+/// xt = x * R^T for n rows of dimension d, as LinearTransform::apply_noalloc
+/// computes it for a (d, d) matrix without bias.
+void rotate(int d, idx_t n, const float* R, const float* x, float* xt) {
+    float one = 1, zero = 0;
+    FINTEGER di = d, ni = static_cast<FINTEGER>(n);
+    if (n == 1) {
+        FINTEGER onei = 1;
+        sgemv_("Transposed",
+               &di,
+               &di,
+               &one,
+               R,
+               &di,
+               x,
+               &onei,
+               &zero,
+               xt,
+               &onei);
+        return;
+    }
+    sgemm_("Transposed",
+           "Not transposed",
+           &di,
+           &ni,
+           &di,
+           &one,
+           R,
+           &di,
+           x,
+           &di,
+           &zero,
+           xt,
+           &di);
+}
+
+/// x = xt * R, the inverse of rotate() for an orthogonal R, as
+/// LinearTransform::transform_transpose computes it without bias.
+void unrotate(int d, idx_t n, const float* R, const float* xt, float* x) {
+    float one = 1, zero = 0;
+    FINTEGER di = d, ni = static_cast<FINTEGER>(n);
+    sgemm_("Not",
+           "Not",
+           &di,
+           &ni,
+           &di,
+           &one,
+           R,
+           &di,
+           xt,
+           &di,
+           &zero,
+           x,
+           &di);
+}
 
 /// PDX block layout for the trailing pruning sweep: block b covers original
 /// dims [true_block_end[b] - block_dim[b], true_block_end[b]).
 struct LocalBlockLayout {
-    std::vector<int> block_dim;
-    std::vector<int> true_block_end;
+    detail::AllocatedVector<int> block_dim;
+    detail::AllocatedVector<int> true_block_end;
 };
 
 LocalBlockLayout build_pdx_block_layout(
         int d,
         int d_prime,
-        int pdx_block_size) {
-    LocalBlockLayout layout;
+        int pdx_block_size,
+        const MemoryAllocator& memory) {
+    const detail::MemoryStlAllocator<int> alloc(memory);
+    LocalBlockLayout layout{
+            detail::AllocatedVector<int>(alloc),
+            detail::AllocatedVector<int>(alloc)};
     const int d_trail = d - d_prime;
     const int n_full_blocks = d_trail / pdx_block_size;
     const int tail = d_trail % pdx_block_size;
@@ -212,7 +285,7 @@ int update_centroids_and_split(
         int k,
         TrainState& state,
         detail::AllocatedVector<int64_t>& labels64,
-        std::vector<float>& hassign) {
+        detail::AllocatedVector<float>& hassign) {
     std::fill(hassign.begin(), hassign.end(), 0.0f);
     assert(!labels64.empty());
     assert(!state.assignments.empty());
@@ -229,7 +302,8 @@ int update_centroids_and_split(
             labels64.data(),
             /*weights=*/nullptr,
             hassign.data(),
-            state.Y_tilde.data());
+            state.Y_tilde.data(),
+            &state.memory);
     if (state.n <= k) {
         return 0;
     }
@@ -275,7 +349,7 @@ float adapt_d_prime(
 void setup_train_state(
         TrainState& state,
         detail::AllocatedVector<int64_t>& labels64,
-        std::vector<float>& hassign,
+        detail::AllocatedVector<float>& hassign,
         const SuperKMeansParameters& cp,
         int d,
         int k,
@@ -312,38 +386,37 @@ void setup_train_state(
     state.n = static_cast<int>(nx);
 
     if (cp.rotation != nullptr) {
-        auto R = std::make_unique<RandomRotationMatrix>(d, d);
-        R->A.assign(cp.rotation, cp.rotation + static_cast<size_t>(d) * d);
-        R->is_orthonormal = true;
-        R->is_trained = true;
-        state.R = std::move(R);
+        state.R = cp.rotation;
     } else {
-        auto* dense_rotation =
-                dynamic_cast<RandomRotationMatrix*>(state.R.get());
-        FAISS_ASSERT(dense_rotation != nullptr);
-        dense_rotation->init(cp.seed);
+        state.R_random.resize(static_cast<size_t>(d) * d);
+        float_randn(state.R_random.data(), state.R_random.size(), cp.seed);
+        matrix_qr(d, d, state.R_random.data(), &state.memory);
+        state.R = state.R_random.data();
     }
 
     state.X_tilde.resize(static_cast<size_t>(state.n) * d);
     if (!fp16) {
-        state.R->apply_noalloc(
-                state.n,
-                reinterpret_cast<const float*>(x_bytes),
-                state.X_tilde.data());
+        rotate(d,
+               state.n,
+               state.R,
+               reinterpret_cast<const float*>(x_bytes),
+               state.X_tilde.data());
     } else {
         const size_t block_size =
                 std::min(static_cast<size_t>(state.n), cp.decode_block_size);
-        std::vector<float> decoded(block_size * d);
+        detail::AllocatedVector<float> decoded(
+                block_size * d, detail::MemoryStlAllocator<float>(state.memory));
         const uint16_t* x16 = reinterpret_cast<const uint16_t*>(x_bytes);
         for (size_t i0 = 0; i0 < static_cast<size_t>(state.n);
              i0 += block_size) {
             const size_t i1 =
                     std::min(static_cast<size_t>(state.n), i0 + block_size);
             fp16_to_fp32((i1 - i0) * d, x16 + i0 * d, decoded.data());
-            state.R->apply_noalloc(
-                    static_cast<idx_t>(i1 - i0),
-                    decoded.data(),
-                    state.X_tilde.data() + i0 * d);
+            rotate(d,
+                   static_cast<idx_t>(i1 - i0),
+                   state.R,
+                   decoded.data(),
+                   state.X_tilde.data() + i0 * d);
         }
     }
     sampled_x_owner.reset();
@@ -372,10 +445,8 @@ void setup_train_state(
     state.d_prime = std::min(state.d_prime, d / 2);
 
     const double epsilon = static_cast<double>(cp.ad_epsilon_factor) / d;
-    state.ad_coeff = detail::precompute_ad_thresholds(d, epsilon);
-    FAISS_ASSERT_MSG(
-            state.ad_coeff.size() == static_cast<size_t>(d + 1),
-            "ad_coeff size mismatch");
+    state.ad_coeff.resize(static_cast<size_t>(d) + 1);
+    detail::precompute_ad_thresholds(d, epsilon, state.ad_coeff.data());
 
     state.assignments.assign(state.n, 0);
     state.best_dists.assign(state.n, std::numeric_limits<float>::max());
@@ -386,21 +457,28 @@ void setup_train_state(
 }
 
 /// Un-rotate centroids into output buffer. R orthogonal, so
-/// reverse_transform applies R^T = R^-1.
+/// unrotate applies R^T = R^-1.
 void untransform_centroids(
-        std::vector<float>& centroids,
-        const VectorTransform& R,
+        detail::AllocatedVector<float>& centroids,
+        const float* R,
         int d,
         int k,
         const float* Y_tilde) {
     centroids.resize(static_cast<size_t>(k) * d);
-    R.reverse_transform(k, Y_tilde, centroids.data());
+    unrotate(d, k, R, Y_tilde, centroids.data());
 }
 
 } // namespace
 
 SuperKMeans::SuperKMeans(int d, int k, const SuperKMeansParameters& cp_in)
-        : cp(cp_in), d(d), k(k) {
+        : cp(cp_in),
+          d(d),
+          k(k),
+          centroids(detail::MemoryStlAllocator<float>(cp.allocator)),
+          iteration_stats(
+                  detail::MemoryStlAllocator<ClusteringIterationStats>(
+                          cp.allocator)),
+          gemm_pruning_rates(detail::MemoryStlAllocator<float>(cp.allocator)) {
     FAISS_THROW_IF_NOT_MSG(d > 0, "SuperKMeans: d must be positive");
     FAISS_THROW_IF_NOT_MSG(k > 0, "SuperKMeans: k must be positive");
     FAISS_THROW_IF_NOT_MSG(
@@ -482,11 +560,12 @@ void SuperKMeans::train_ex(idx_t n, const void* x, NumericType numeric_type) {
                static_cast<idx_t>(k) * cp.min_points_per_centroid);
     }
 
-    TrainState state(d, cp.allocator);
+    TrainState state(cp.allocator);
     detail::AllocatedVector<int64_t> labels64(
             detail::MemoryStlAllocator<int64_t>(cp.allocator));
     SuperKMeansAssignScratch assign_scratch(cp.allocator);
-    std::vector<float> hassign;
+    detail::AllocatedVector<float> hassign(
+            (detail::MemoryStlAllocator<float>(cp.allocator)));
     setup_train_state(state, labels64, hassign, cp, d, k, n, x, numeric_type);
 
     iteration_stats.clear();
@@ -566,7 +645,7 @@ void SuperKMeans::train_ex(idx_t n, const void* x, NumericType numeric_type) {
                (getmillisecs() - t_train_start) / 1000.0);
     }
 
-    untransform_centroids(centroids, *state.R, d, k, state.Y_tilde.data());
+    untransform_centroids(centroids, state.R, d, k, state.Y_tilde.data());
 }
 
 void super_kmeans_assign_iteration(
@@ -599,7 +678,8 @@ void super_kmeans_assign_iteration(
             "super_kmeans_assign_iteration: assignments must not be null");
 
     const int d_trail = d - d_prime;
-    const auto layout = build_pdx_block_layout(d, d_prime, cp.pdx_block_size);
+    const auto layout = build_pdx_block_layout(
+            d, d_prime, cp.pdx_block_size, cp.allocator);
     const int n_blocks = static_cast<int>(layout.block_dim.size());
 
     // Reuse the caller's scratch when provided (grow-only buffers, so a caller

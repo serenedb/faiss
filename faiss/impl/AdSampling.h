@@ -31,5 +31,8 @@ double chi2_quantile_wh(int p, double alpha);
  * this via its `d_prime_min = 16` parameter. */
 std::vector<float> precompute_ad_thresholds(int d, double epsilon);
 
+/// Same, written to `coeff` (size d + 1).
+void precompute_ad_thresholds(int d, double epsilon, float* coeff);
+
 } // namespace detail
 } // namespace faiss

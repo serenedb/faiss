@@ -572,7 +572,7 @@ void exhaustive_L2sqr_blas<Top1BlockResultHandler<CMax<float, int64_t>>>(
         const float* y_norms,
         const MemoryAllocator* allocator) {
     // use a faster fused kernel if available
-    if (exhaustive_L2sqr_fused_cmax(x, y, d, nx, ny, res, y_norms)) {
+    if (exhaustive_L2sqr_fused_cmax(x, y, d, nx, ny, res, y_norms, allocator)) {
         return;
     }
 

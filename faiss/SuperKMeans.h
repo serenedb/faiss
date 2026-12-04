@@ -77,17 +77,17 @@ struct SuperKMeans {
     int k;
 
     /// Output: k * d floats, row-major, un-rotated.
-    std::vector<float> centroids;
+    detail::AllocatedVector<float> centroids;
 
     /// Per-iter stats. `obj`, `time`, and `nsplit` are populated faithfully.
     /// `time_search` mirrors `time` (phases not timed separately) and
     /// `imbalance_factor` is set to NaN (not computed).
-    std::vector<ClusteringIterationStats> iteration_stats;
+    detail::AllocatedVector<ClusteringIterationStats> iteration_stats;
 
     /// Per-iter fraction of (vector, centroid) pairs pruned at the d_prime
     /// GEMM-boundary chi-squared check. Per-PDX-block early-exits are NOT
     /// counted. iter 0 uses full GEMM, so gemm_pruning_rates[0] == 0.0f.
-    std::vector<float> gemm_pruning_rates;
+    detail::AllocatedVector<float> gemm_pruning_rates;
 
     SuperKMeans(int d, int k, const SuperKMeansParameters& cp = {});
 

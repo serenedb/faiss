@@ -23,15 +23,16 @@ bool exhaustive_L2sqr_fused_cmax<SIMDLevel::ARM_NEON>(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* y_norms) {
-#define DISPATCH(DIM, NX_POINTS_PER_LOOP, NY_POINTS_PER_LOOP)     \
-    case DIM: {                                                   \
-        exhaustive_L2sqr_fused_cmax<                              \
-                DIM,                                              \
-                NX_POINTS_PER_LOOP,                               \
-                NY_POINTS_PER_LOOP,                               \
-                SIMDLevel::ARM_NEON>(x, y, nx, ny, res, y_norms); \
-        return true;                                              \
+        const float* y_norms,
+        const MemoryAllocator* allocator) {
+#define DISPATCH(DIM, NX_POINTS_PER_LOOP, NY_POINTS_PER_LOOP)                  \
+    case DIM: {                                                                \
+        exhaustive_L2sqr_fused_cmax<                                           \
+                DIM,                                                           \
+                NX_POINTS_PER_LOOP,                                            \
+                NY_POINTS_PER_LOOP,                                            \
+                SIMDLevel::ARM_NEON>(x, y, nx, ny, res, y_norms, allocator); \
+        return true;                                                           \
     }
 
     // Please feel free to alter 2nd and 3rd parameters if you have access
