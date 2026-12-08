@@ -121,6 +121,10 @@ struct Clustering : ClusteringParameters {
      */
     detail::AllocatedVector<float> centroids;
 
+    /// when set, training keeps its k * d centroids in this caller buffer
+    /// instead of `centroids`, which must be empty and stays empty
+    float* centroids_out = nullptr;
+
     /// stats at every iteration of clustering
     detail::AllocatedVector<ClusteringIterationStats> iteration_stats;
 
@@ -188,6 +192,9 @@ struct Clustering : ClusteringParameters {
             NumericType numeric_type,
             Index& index,
             const float* weights);
+
+    /// the k * d centroid rows training works on
+    float* centroid_rows();
 };
 
 /** Exact 1D clustering algorithm

@@ -79,6 +79,10 @@ struct SuperKMeans {
     /// Output: k * d floats, row-major, un-rotated.
     detail::AllocatedVector<float> centroids;
 
+    /// when set, the output goes to this caller buffer of k * d floats
+    /// instead of `centroids`, which stays empty
+    float* centroids_out = nullptr;
+
     /// Per-iter stats. `obj`, `time`, and `nsplit` are populated faithfully.
     /// `time_search` mirrors `time` (phases not timed separately) and
     /// `imbalance_factor` is set to NaN (not computed).

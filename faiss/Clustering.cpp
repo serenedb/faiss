@@ -40,15 +40,24 @@ Clustering::Clustering(int d_, int k_, const ClusteringParameters& cp)
                           allocator)) {}
 
 void Clustering::post_process_centroids() {
+    float* rows = centroids_out != nullptr ? centroids_out : centroids.data();
     if (spherical) {
-        fvec_renorm_L2(d, k, centroids.data());
+        fvec_renorm_L2(d, k, rows);
     }
 
     if (int_centroids) {
-        for (size_t i = 0; i < centroids.size(); i++) {
-            centroids[i] = roundf(centroids[i]);
+        for (size_t i = 0; i < d * k; i++) {
+            rows[i] = roundf(rows[i]);
         }
     }
+}
+
+float* Clustering::centroid_rows() {
+    if (centroids_out != nullptr) {
+        return centroids_out;
+    }
+    centroids.resize(d * k);
+    return centroids.data();
 }
 
 void Clustering::train(
@@ -119,6 +128,9 @@ void Clustering::train_impl(
             nx,
             k);
     FAISS_THROW_IF_NOT_MSG(x_in, "training data must not be null");
+    FAISS_THROW_IF_NOT_MSG(
+            !centroids_out || centroids.empty(),
+            "input centroids cannot be combined with centroids_out");
 
     FAISS_THROW_IF_NOT_FMT(
             (!codec || static_cast<size_t>(codec->d) == d),
@@ -201,15 +213,15 @@ void Clustering::train_impl(
                    "clusters, just copying\n",
                    nx);
         }
-        centroids.resize(d * k);
-        decode_rows(k, x_in, centroids.data());
+        float* rows = centroid_rows();
+        decode_rows(k, x_in, rows);
 
         // one fake iteration...
         ClusteringIterationStats stats = {0.0, 0.0, 0.0, 1.0, 0};
         iteration_stats.push_back(stats);
 
         index.reset();
-        index.add(k, centroids.data());
+        index.add(k, rows);
         return;
     }
 
@@ -278,7 +290,7 @@ void Clustering::train_impl(
         }
 
         // initialize centroids using the selected method
-        centroids.resize(d * k);
+        float* const rows = centroid_rows();
 
         size_t k_to_init = k - n_input_centroids;
         if (k_to_init > 0) {
@@ -292,7 +304,7 @@ void Clustering::train_impl(
                     decode_rows(
                             1,
                             x + perm[n_input_centroids + i] * line_size,
-                            centroids.data() + (n_input_centroids + i) * d);
+                            rows + (n_input_centroids + i) * d);
                 }
             } else {
                 ClusteringInitialization initializer(d, k_to_init);
@@ -305,9 +317,9 @@ void Clustering::train_impl(
                             initializer,
                             nx,
                             reinterpret_cast<const uint16_t*>(x),
-                            centroids.data() + n_input_centroids * d,
+                            rows + n_input_centroids * d,
                             n_input_centroids,
-                            n_input_centroids > 0 ? centroids.data() : nullptr);
+                            n_input_centroids > 0 ? rows : nullptr);
                 } else {
                     const float* x_float = nullptr;
                     detail::AllocatedVector<float> x_decoded(
@@ -324,9 +336,9 @@ void Clustering::train_impl(
                     initializer.init_centroids(
                             nx,
                             x_float,
-                            centroids.data() + n_input_centroids * d,
+                            rows + n_input_centroids * d,
                             n_input_centroids,
-                            n_input_centroids > 0 ? centroids.data() : nullptr);
+                            n_input_centroids > 0 ? rows : nullptr);
                 }
             }
         }
@@ -340,10 +352,10 @@ void Clustering::train_impl(
         }
 
         if (!index.is_trained) {
-            index.train(k, centroids.data());
+            index.train(k, rows);
         }
 
-        index.add(k, centroids.data());
+        index.add(k, rows);
 
         // k-means iterations
 
@@ -416,7 +428,7 @@ void Clustering::train_impl(
                         assign.get(),
                         weights,
                         hassign.data(),
-                        centroids.data());
+                        rows);
             } else {
                 detail::compute_centroids(
                         d,
@@ -428,12 +440,12 @@ void Clustering::train_impl(
                         assign.get(),
                         weights,
                         hassign.data(),
-                        centroids.data(),
+                        rows,
                         &allocator);
             }
 
             int nsplit = detail::split_clusters(
-                    d, k, nx, k_frozen, hassign.data(), centroids.data());
+                    d, k, nx, k_frozen, hassign.data(), rows);
 
             // collect statistics
             ClusteringIterationStats stats = {
@@ -463,10 +475,10 @@ void Clustering::train_impl(
 
             index.reset();
             if (update_index) {
-                index.train(k, centroids.data());
+                index.train(k, rows);
             }
 
-            index.add(k, centroids.data());
+            index.add(k, rows);
             InterruptCallback::check();
 
             // Early stopping: if objective didn't change, we've converged.
@@ -500,7 +512,7 @@ void Clustering::train_impl(
                 if (verbose) {
                     printf("Objective improved: keep new clusters\n");
                 }
-                best_centroids = centroids;
+                best_centroids.assign(rows, rows + d * k);
                 best_iteration_stats = iteration_stats;
                 best_obj = obj;
             }
@@ -508,7 +520,14 @@ void Clustering::train_impl(
         }
     }
     if (nredo > 1) {
-        centroids = best_centroids;
+        if (centroids_out != nullptr) {
+            std::copy(
+                    best_centroids.begin(),
+                    best_centroids.end(),
+                    centroids_out);
+        } else {
+            centroids = best_centroids;
+        }
         iteration_stats = best_iteration_stats;
         index.reset();
         index.add(k, best_centroids.data());
