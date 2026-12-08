@@ -198,6 +198,17 @@ QueryFactorsData compute_query_factors(
         std::vector<float>& rotated_q,
         std::vector<uint8_t>& rotated_qq);
 
+/// Same as above, writing into caller buffers of d elements each.
+QueryFactorsData compute_query_factors(
+        const float* query,
+        size_t d,
+        const float* centroid,
+        uint8_t qb,
+        bool centered,
+        MetricType metric_type,
+        float* rotated_q,
+        uint8_t* rotated_qq);
+
 /** Extract bit value from RaBitQ code in standard format.
  * Used by IndexRaBitQ which stores bits sequentially.
  *
