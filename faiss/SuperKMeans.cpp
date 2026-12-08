@@ -460,12 +460,16 @@ void setup_train_state(
 /// unrotate applies R^T = R^-1.
 void untransform_centroids(
         detail::AllocatedVector<float>& centroids,
+        float* centroids_out,
         const float* R,
         int d,
         int k,
         const float* Y_tilde) {
-    centroids.resize(static_cast<size_t>(k) * d);
-    unrotate(d, k, R, Y_tilde, centroids.data());
+    if (centroids_out == nullptr) {
+        centroids.resize(static_cast<size_t>(k) * d);
+        centroids_out = centroids.data();
+    }
+    unrotate(d, k, R, Y_tilde, centroids_out);
 }
 
 } // namespace
@@ -645,7 +649,8 @@ void SuperKMeans::train_ex(idx_t n, const void* x, NumericType numeric_type) {
                (getmillisecs() - t_train_start) / 1000.0);
     }
 
-    untransform_centroids(centroids, state.R, d, k, state.Y_tilde.data());
+    untransform_centroids(
+            centroids, centroids_out, state.R, d, k, state.Y_tilde.data());
 }
 
 void super_kmeans_assign_iteration(
