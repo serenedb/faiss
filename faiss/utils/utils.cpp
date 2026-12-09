@@ -283,11 +283,12 @@ inline float& MatAt(float* a, int lda, int i, int j) {
 // factorization A = Q * R, i.e. Q has orthonormal columns. Equivalent to
 // LAPACK's sgeqrf_ followed by sorgqr_, which this replaces since this
 // fork does not link LAPACK.
-void matrix_qr(int m, int n, float* a) {
+void matrix_qr(int m, int n, float* a, const MemoryAllocator* allocator) {
     FAISS_THROW_IF_NOT(m >= n);
     const int lda = m;
     constexpr int NB = 32;
-    std::vector<float> tau(n, 0.0f);
+    const detail::MemoryStlAllocator<float> memory(allocator);
+    detail::AllocatedVector<float> tau(n, 0.0f, memory);
 
     auto gemm = [](const char* ta, const char* tb, int M, int N, int K,
                    float alpha, const float* A, int ldA, const float* B,
@@ -296,8 +297,9 @@ void matrix_qr(int m, int n, float* a) {
         sgemm_(ta, tb, &mm, &nn, &kk, &alpha, A, &la, B, &lb, &beta, C, &lc);
     };
 
-    std::vector<float> Vp, G(static_cast<size_t>(NB) * NB),
-            T(static_cast<size_t>(NB) * NB), W, TW;
+    detail::AllocatedVector<float> Vp(memory),
+            G(static_cast<size_t>(NB) * NB, memory),
+            T(static_cast<size_t>(NB) * NB, memory), W(memory), TW(memory);
 
     auto build_vt = [&](int kb, int ib) {
         const int rows = m - kb;
@@ -376,7 +378,7 @@ void matrix_qr(int m, int n, float* a) {
         }
     }
 
-    std::vector<float> Q(static_cast<size_t>(m) * n, 0.0f);
+    detail::AllocatedVector<float> Q(static_cast<size_t>(m) * n, 0.0f, memory);
     for (int j = 0; j < n; ++j) {
         Q[j + static_cast<size_t>(j) * m] = 1.0f;
     }
@@ -518,8 +520,13 @@ double imbalance_factor(int k, const int64_t* hist) {
     return uf;
 }
 
-double imbalance_factor(int64_t n, int k, const int64_t* assign) {
-    std::vector<int64_t> hist(k, 0);
+double imbalance_factor(
+        int64_t n,
+        int k,
+        const int64_t* assign,
+        const MemoryAllocator* allocator) {
+    detail::AllocatedVector<int64_t> hist(
+            k, 0, detail::MemoryStlAllocator<int64_t>(allocator));
     for (int64_t i = 0; i < n; i++) {
         hist[assign[i]]++;
     }

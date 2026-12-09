@@ -12,6 +12,7 @@
 
 #include <faiss/MetricType.h>
 #include <faiss/impl/FaissAssert.h>
+#include <faiss/impl/MemoryAllocator.h>
 
 #include <cstdio>
 
@@ -88,6 +89,8 @@ inline size_t get_numeric_type_size(NumericType numeric_type) {
 struct SearchParameters {
     /// if non-null, only these IDs will be considered during search.
     IDSelector* sel = nullptr;
+    /// if non-null, where a flat search takes its distance block and norms
+    const MemoryAllocator* allocator = nullptr;
     /// make sure we can dynamic_cast this
     virtual ~SearchParameters() {}
 };

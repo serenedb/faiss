@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <vector>
 
 #if defined(COMPILE_SIMD_AVX2) && defined(__AVX2__) && defined(__BMI2__)
@@ -313,10 +314,10 @@ struct Panorama {
             const IDSelector* sel,
             const idx_t* ids,
             bool use_sel,
-            std::vector<uint32_t>& active_indices,
-            std::vector<uint8_t>& active_byteset,
-            std::vector<float>& exact_distances,
-            std::vector<float>& dot_buffer,
+            std::span<uint32_t> active_indices,
+            std::span<uint8_t> active_byteset,
+            std::span<float> exact_distances,
+            std::span<float> dot_buffer,
             float threshold,
             PanoramaStats& local_stats) const {
         size_t batch_start = batch_no * batch_size;

@@ -11,6 +11,7 @@
 #define FAISS_CLUSTERING_H
 #include <faiss/Index.h>
 #include <faiss/impl/ClusteringInitialization.h>
+#include <faiss/impl/MemoryAllocator.h>
 
 #include <vector>
 
@@ -83,6 +84,11 @@ struct ClusteringParameters {
     /// with its own index, so callers that supply both get an exception rather
     /// than a silent downgrade to vanilla Clustering.
     bool use_super_kmeans = false;
+
+    /// Where the working buffers, the searches' distance blocks and, for the
+    /// value passed to a constructor, the centroids and iteration stats come
+    /// from; null functions use operator new and delete.
+    MemoryAllocator allocator;
 };
 
 struct ClusteringIterationStats {
@@ -113,10 +119,14 @@ struct Clustering : ClusteringParameters {
      * if centroids are set on input to train, they will be used as
      * initialization
      */
-    std::vector<float> centroids;
+    detail::AllocatedVector<float> centroids;
+
+    /// when set, training keeps its k * d centroids in this caller buffer
+    /// instead of `centroids`, which must be empty and stays empty
+    float* centroids_out = nullptr;
 
     /// stats at every iteration of clustering
-    std::vector<ClusteringIterationStats> iteration_stats;
+    detail::AllocatedVector<ClusteringIterationStats> iteration_stats;
 
     Clustering(int d, int k);
     Clustering(int d, int k, const ClusteringParameters& cp);
@@ -182,6 +192,9 @@ struct Clustering : ClusteringParameters {
             NumericType numeric_type,
             Index& index,
             const float* weights);
+
+    /// the k * d centroid rows training works on
+    float* centroid_rows();
 };
 
 /** Exact 1D clustering algorithm

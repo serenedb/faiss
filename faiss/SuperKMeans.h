@@ -77,17 +77,21 @@ struct SuperKMeans {
     int k;
 
     /// Output: k * d floats, row-major, un-rotated.
-    std::vector<float> centroids;
+    detail::AllocatedVector<float> centroids;
+
+    /// when set, the output goes to this caller buffer of k * d floats
+    /// instead of `centroids`, which stays empty
+    float* centroids_out = nullptr;
 
     /// Per-iter stats. `obj`, `time`, and `nsplit` are populated faithfully.
     /// `time_search` mirrors `time` (phases not timed separately) and
     /// `imbalance_factor` is set to NaN (not computed).
-    std::vector<ClusteringIterationStats> iteration_stats;
+    detail::AllocatedVector<ClusteringIterationStats> iteration_stats;
 
     /// Per-iter fraction of (vector, centroid) pairs pruned at the d_prime
     /// GEMM-boundary chi-squared check. Per-PDX-block early-exits are NOT
     /// counted. iter 0 uses full GEMM, so gemm_pruning_rates[0] == 0.0f.
-    std::vector<float> gemm_pruning_rates;
+    detail::AllocatedVector<float> gemm_pruning_rates;
 
     SuperKMeans(int d, int k, const SuperKMeansParameters& cp = {});
 
@@ -106,11 +110,19 @@ struct SuperKMeans {
 /// Reusable scratch for super_kmeans_assign_iteration; pass one instance across
 /// a loop of calls to avoid reallocating (buffers grow only as needed).
 struct SuperKMeansAssignScratch {
-    std::vector<float> Y_trail; // (k, d_trail) row-major, input to pdxify
-    std::vector<float> Y_pdx;   // PDX-laid-out trailing block
-    std::vector<float> x_norms_partial; // ||X[i, 0:d_prime]||^2
-    std::vector<float> y_norms_partial; // ||Y[j, 0:d_prime]||^2
-    std::vector<float> partial_ip;      // partial-GEMM tile buffer
+    explicit SuperKMeansAssignScratch(const MemoryAllocator& memory = {})
+            : Y_trail(detail::MemoryStlAllocator<float>(memory)),
+              Y_pdx(detail::MemoryStlAllocator<float>(memory)),
+              x_norms_partial(detail::MemoryStlAllocator<float>(memory)),
+              y_norms_partial(detail::MemoryStlAllocator<float>(memory)),
+              partial_ip(detail::MemoryStlAllocator<float>(memory)) {}
+
+    detail::AllocatedVector<float>
+            Y_trail; // (k, d_trail) row-major, input to pdxify
+    detail::AllocatedVector<float> Y_pdx; // PDX-laid-out trailing block
+    detail::AllocatedVector<float> x_norms_partial; // ||X[i, 0:d_prime]||^2
+    detail::AllocatedVector<float> y_norms_partial; // ||Y[j, 0:d_prime]||^2
+    detail::AllocatedVector<float> partial_ip;      // partial-GEMM tile buffer
 };
 
 /// One SuperKMeans iter-1+ assignment pass: partial GEMM over the front

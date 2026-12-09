@@ -152,6 +152,30 @@ QueryFactorsData compute_query_factors(
         MetricType metric_type,
         std::vector<float>& rotated_q,
         std::vector<uint8_t>& rotated_qq) {
+    // Save aliasing state before resize(), which may reallocate the buffer.
+    const bool query_aliased = (query == rotated_q.data());
+    rotated_q.resize(d);
+    rotated_qq.resize(d);
+    return compute_query_factors(
+            query_aliased ? rotated_q.data() : query,
+            d,
+            centroid,
+            qb,
+            centered,
+            metric_type,
+            rotated_q.data(),
+            rotated_qq.data());
+}
+
+QueryFactorsData compute_query_factors(
+        const float* query,
+        size_t d,
+        const float* centroid,
+        uint8_t qb,
+        bool centered,
+        MetricType metric_type,
+        float* rotated_q,
+        uint8_t* rotated_qq) {
     FAISS_THROW_IF_NOT(qb <= 8);
     FAISS_THROW_IF_NOT(qb > 0);
     FAISS_THROW_IF_NOT(d > 0);
@@ -167,18 +191,16 @@ QueryFactorsData compute_query_factors(
     query_factors.g_error = std::sqrt(query_factors.qr_to_c_L2sqr);
 
     // Rotate the query (subtract centroid)
-    // Save aliasing state before resize(), which may reallocate the buffer.
-    const bool query_aliased = (query == rotated_q.data());
+    const bool query_aliased = (query == rotated_q);
     FAISS_THROW_IF_NOT_MSG(
             !query_aliased || centroid == nullptr,
             "query aliasing is only supported in the IVF residual path "
             "(centroid == nullptr)");
-    rotated_q.resize(d);
     if (centroid == nullptr) {
-        // Caller may pass query == rotated_q.data() (IVF residual path);
+        // Caller may pass query == rotated_q (IVF residual path);
         // memcpy with overlapping src/dst is UB, so skip the copy in that case.
         if (!query_aliased) {
-            memcpy(rotated_q.data(), query, d * sizeof(float));
+            memcpy(rotated_q, query, d * sizeof(float));
         }
     } else {
         for (size_t i = 0; i < d; i++) {
@@ -188,15 +210,14 @@ QueryFactorsData compute_query_factors(
 
     const float inv_d_sqrt = 1.0f / std::sqrt(static_cast<float>(d));
 
-    const float* rq = rotated_q.data();
+    const float* rq = rotated_q;
     float v_min;
     float v_max;
     float delta;
     size_t sum_qq = 0;
     int64_t sum2_signed_odd_int = 0;
     const uint8_t max_code = (1 << qb) - 1;
-    rotated_qq.resize(d);
-    uint8_t* rqq = rotated_qq.data();
+    uint8_t* rqq = rotated_qq;
 
     // Select the SIMD implementation once for both range computation and
     // quantization. This function runs once per query/probe pair.
