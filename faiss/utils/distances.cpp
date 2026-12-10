@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 
@@ -659,6 +660,14 @@ struct Run_search_L2sqr {
         // See the note on ny == 0 in Run_search_inner_product.
         if (res.sel || ny == 0 ||
             nx * d < static_cast<size_t>(distance_compute_blas_threshold)) {
+            if constexpr (
+                    std::is_same_v<
+                            BlockResultHandler,
+                            Top1BlockResultHandler<CMax<float, int64_t>>>) {
+                if (exhaustive_L2sqr_query_blocks_cmax(x, y, d, nx, ny, res)) {
+                    return;
+                }
+            }
             exhaustive_L2sqr_seq(x, y, d, nx, ny, res);
         } else {
             exhaustive_L2sqr_blas(x, y, d, nx, ny, res, y_norm2);
