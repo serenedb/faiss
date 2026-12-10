@@ -70,6 +70,44 @@ bool exhaustive_L2sqr_fused_cmax<SIMDLevel::AVX2>(
 #undef DISPATCH
 }
 
+template <>
+bool exhaustive_L2sqr_query_blocks_cmax<SIMDLevel::AVX2>(
+        const float* x,
+        const float* y,
+        size_t d,
+        size_t nx,
+        size_t ny,
+        Top1BlockResultHandler<CMax<float, int64_t>>& res) {
+#define DISPATCH(DIM, NX_BLOCKS)                                             \
+    case DIM: {                                                              \
+        exhaustive_L2sqr_query_blocks_cmax<DIM, NX_BLOCKS, SIMDLevel::AVX2>( \
+                x, y, nx, ny, res);                                          \
+        return true;                                                         \
+    }
+
+    switch (d) {
+        DISPATCH(1, 4)
+        DISPATCH(2, 4)
+        DISPATCH(3, 4)
+        DISPATCH(4, 2)
+        DISPATCH(5, 2)
+        DISPATCH(6, 2)
+        DISPATCH(7, 2)
+        DISPATCH(8, 4)
+        DISPATCH(9, 4)
+        DISPATCH(10, 4)
+        DISPATCH(11, 4)
+        DISPATCH(12, 4)
+        DISPATCH(13, 4)
+        DISPATCH(14, 4)
+        DISPATCH(15, 4)
+        DISPATCH(16, 4)
+    }
+
+    return false;
+#undef DISPATCH
+}
+
 } // namespace faiss
 
 #endif // COMPILE_SIMD_AVX2
