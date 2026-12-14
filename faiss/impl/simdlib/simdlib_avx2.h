@@ -814,11 +814,11 @@ inline void cmplt_and_blend_inplace(
         simd8float32_tpl<SIMDLevel::AVX2>& lowestValues,
         simd8uint32_tpl<SIMDLevel::AVX2>& lowestIndices) {
     const __m256 comparison =
-            _mm256_cmp_ps(lowestValues.f, candidateValues.f, _CMP_LE_OS);
+            _mm256_cmp_ps(candidateValues.f, lowestValues.f, _CMP_LT_OQ);
     lowestValues.f = _mm256_min_ps(candidateValues.f, lowestValues.f);
     lowestIndices.i = _mm256_castps_si256(_mm256_blendv_ps(
-            _mm256_castsi256_ps(candidateIndices.i),
             _mm256_castsi256_ps(lowestIndices.i),
+            _mm256_castsi256_ps(candidateIndices.i),
             comparison));
 }
 

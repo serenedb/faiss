@@ -286,6 +286,96 @@ void exhaustive_L2sqr_fused_cmax(
     InterruptCallback::check();
 }
 
+template <size_t DIM, size_t NX_BLOCKS, SIMDLevel SL>
+void query_blocks_kernel(
+        const float* const __restrict x,
+        const float* const __restrict y,
+        const size_t nx,
+        const size_t ny,
+        Top1BlockResultHandler<CMax<float, int64_t>>& res,
+        const size_t i) {
+    using simd_float = simd8float32_tpl<SL>;
+    using simd_uint = simd8uint32_tpl<SL>;
+    constexpr size_t NX_POINTS = 8 * NX_BLOCKS;
+    const size_t n = nx - i < NX_POINTS ? nx - i : NX_POINTS;
+
+    float x_transposed[NX_BLOCKS][DIM][8] = {};
+    for (size_t k = 0; k < n; k++) {
+        for (size_t dd = 0; dd < DIM; dd++) {
+            x_transposed[k / 8][dd][k % 8] = x[(i + k) * DIM + dd];
+        }
+    }
+
+    simd_float x_i[NX_BLOCKS][DIM];
+    simd_float min_distances_i[NX_BLOCKS];
+    simd_uint min_indices_i[NX_BLOCKS];
+    for (size_t b = 0; b < NX_BLOCKS; b++) {
+        for (size_t dd = 0; dd < DIM; dd++) {
+            x_i[b][dd] = simd_float(x_transposed[b][dd]);
+        }
+        min_distances_i[b] = simd_float(CMax<float, int64_t>::neutral());
+        min_indices_i[b] = simd_uint((uint32_t)0);
+    }
+
+    for (size_t j = 0; j < ny; j++) {
+        const float* const y_j = y + j * DIM;
+        simd_float dis_i[NX_BLOCKS];
+
+        const simd_float y_0(y_j[0]);
+        for (size_t b = 0; b < NX_BLOCKS; b++) {
+            const simd_float t = x_i[b][0] - y_0;
+            dis_i[b] = t * t;
+        }
+
+        for (size_t dd = 1; dd < DIM; dd++) {
+            const simd_float y_d(y_j[dd]);
+            for (size_t b = 0; b < NX_BLOCKS; b++) {
+                const simd_float t = x_i[b][dd] - y_d;
+                dis_i[b] = fmadd(t, t, dis_i[b]);
+            }
+        }
+
+        const simd_uint index((uint32_t)j);
+        for (size_t b = 0; b < NX_BLOCKS; b++) {
+            cmplt_and_blend_inplace(
+                    dis_i[b], index, min_distances_i[b], min_indices_i[b]);
+        }
+    }
+
+    float min_distances[NX_BLOCKS][8];
+    uint32_t min_indices[NX_BLOCKS][8];
+    for (size_t b = 0; b < NX_BLOCKS; b++) {
+        min_distances_i[b].storeu(min_distances[b]);
+        min_indices_i[b].storeu(min_indices[b]);
+    }
+
+    for (size_t k = 0; k < n; k++) {
+        res.add_result(
+                i + k, min_distances[k / 8][k % 8], min_indices[k / 8][k % 8]);
+    }
+}
+
+template <size_t DIM, size_t NX_BLOCKS, SIMDLevel SL>
+void exhaustive_L2sqr_query_blocks_cmax(
+        const float* const __restrict x,
+        const float* const __restrict y,
+        size_t nx,
+        size_t ny,
+        Top1BlockResultHandler<CMax<float, int64_t>>& res) {
+    res.begin_multiple(0, nx);
+
+    size_t i = 0;
+    for (; i + 8 * NX_BLOCKS <= nx; i += 8 * NX_BLOCKS) {
+        query_blocks_kernel<DIM, NX_BLOCKS, SL>(x, y, nx, ny, res, i);
+    }
+    for (; i < nx; i += 8) {
+        query_blocks_kernel<DIM, 1, SL>(x, y, nx, ny, res, i);
+    }
+
+    res.end_multiple();
+    InterruptCallback::check();
+}
+
 } // namespace
 
 } // namespace faiss

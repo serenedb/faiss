@@ -9,6 +9,8 @@
 
 #include <faiss/impl/simd_dispatch.h>
 
+#include <limits>
+
 namespace faiss {
 
 // Scalar fallback: no fused kernel available.
@@ -55,6 +57,35 @@ bool exhaustive_L2sqr_fused_cmax(
             [&]<SIMDLevel SL>() {
                 return exhaustive_L2sqr_fused_cmax<SL>(
                         x, y, d, nx, ny, res, y_norms);
+            });
+}
+
+template <>
+bool exhaustive_L2sqr_query_blocks_cmax<SIMDLevel::NONE>(
+        const float*,
+        const float*,
+        size_t,
+        size_t,
+        size_t,
+        Top1BlockResultHandler<CMax<float, int64_t>>&) {
+    return false;
+}
+
+bool exhaustive_L2sqr_query_blocks_cmax(
+        const float* x,
+        const float* y,
+        size_t d,
+        size_t nx,
+        size_t ny,
+        Top1BlockResultHandler<CMax<float, int64_t>>& res) {
+    if (nx < 8 || ny == 0 || ny > std::numeric_limits<uint32_t>::max()) {
+        return false;
+    }
+
+    return with_selected_simd_levels<AVAILABLE_SIMD_LEVELS_AVX2_NEON>(
+            [&]<SIMDLevel SL>() {
+                return exhaustive_L2sqr_query_blocks_cmax<SL>(
+                        x, y, d, nx, ny, res);
             });
 }
 
