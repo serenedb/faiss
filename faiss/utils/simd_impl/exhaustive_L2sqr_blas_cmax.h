@@ -104,7 +104,8 @@ void exhaustive_L2sqr_blas_cmax(
         size_t nx,
         size_t ny,
         Top1BlockResultHandler<CMax<float, int64_t>>& res,
-        const float* y_norms);
+        const float* y_norms,
+        const MemoryAllocator* allocator);
 
 /// Same as exhaustive_L2sqr_blas_cmax for packed IEEE binary16 queries.
 template <SIMDLevel>

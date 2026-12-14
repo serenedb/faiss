@@ -70,6 +70,7 @@ void init_centroids_fp16(
  * @param centroids    centroid vectors (output only), size k * d
  * @param hassign      histogram of assignments per centroid (size k),
  *                     should be 0 on input
+ * @param allocator    (optional) where the codec's decode buffer comes from
  *
  */
 void compute_centroids(
@@ -82,7 +83,8 @@ void compute_centroids(
         const int64_t* assign,
         const float* weights,
         float* hassign,
-        float* centroids);
+        float* centroids,
+        const MemoryAllocator* allocator = nullptr);
 
 /** Same as compute_centroids for training vectors stored as packed IEEE
  * binary16 values.

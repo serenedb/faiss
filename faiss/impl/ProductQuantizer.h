@@ -45,15 +45,18 @@ struct ProductQuantizer : Quantizer {
     };
     train_type_t train_type;
 
-    ClusteringParameters cp; ///< parameters used during clustering
+    /// parameters used during clustering; cp.allocator also backs the
+    /// training slices and the encoders' distance tables
+    ClusteringParameters cp;
 
     /// if non-NULL, use this index for assignment (should be of size
     /// d / M)
     Index* assign_index;
 
-    /// Centroid table, size M * ksub * dsub.
+    /// Centroid table, size M * ksub * dsub, from the constructor's
+    /// allocator.
     /// Layout: (M, ksub, dsub)
-    std::vector<float> centroids;
+    detail::AllocatedVector<float> centroids;
 
     /// Transposed centroid table, size M * ksub * dsub.
     /// Layout: (dsub, M, ksub)
@@ -76,9 +79,11 @@ struct ProductQuantizer : Quantizer {
     void train(size_t n, const float* x) override;
 
     ProductQuantizer(
-            size_t d,      /* dimensionality of the input vectors */
-            size_t M,      /* number of subquantizers */
-            size_t nbits); /* number of bit per subvector index */
+            size_t d,     /* dimensionality of the input vectors */
+            size_t M,     /* number of subquantizers */
+            size_t nbits, /* number of bit per subvector index */
+            const MemoryAllocator& allocator =
+                    {}); /* centroid table and cp.allocator */
 
     ProductQuantizer();
 

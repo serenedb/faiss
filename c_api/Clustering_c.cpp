@@ -84,8 +84,7 @@ void faiss_Clustering_centroids(
         FaissClustering* clustering,
         float** centroids,
         size_t* size) {
-    std::vector<float>& v =
-            reinterpret_cast<Clustering*>(clustering)->centroids;
+    auto& v = reinterpret_cast<Clustering*>(clustering)->centroids;
     if (centroids) {
         *centroids = v.data();
     }
@@ -99,8 +98,7 @@ void faiss_Clustering_iteration_stats(
         FaissClustering* clustering,
         FaissClusteringIterationStats** iteration_stats,
         size_t* size) {
-    std::vector<ClusteringIterationStats>& v =
-            reinterpret_cast<Clustering*>(clustering)->iteration_stats;
+    auto& v = reinterpret_cast<Clustering*>(clustering)->iteration_stats;
     if (iteration_stats) {
         *iteration_stats =
                 reinterpret_cast<FaissClusteringIterationStats*>(v.data());
