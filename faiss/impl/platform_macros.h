@@ -198,7 +198,8 @@ inline void atomic_fetch_add_relaxed(T& target, T value) {
 // do not generate FMAs on x86 unless this pragma is used. On the other hand,
 // ARM does not support the following pragma flag.
 // TODO: find out how to enable FMAs on clang 10 and earlier.
-#if defined(__x86_64__) && (defined(__clang_major__) && (__clang_major__ > 10))
+#if defined(__x86_64__) && !defined(__CUDA_ARCH__) && \
+        (defined(__clang_major__) && (__clang_major__ > 10))
 #define FAISS_PRAGMA_IMPRECISE_FUNCTION_BEGIN \
     _Pragma("float_control(precise, off, push)")
 #define FAISS_PRAGMA_IMPRECISE_FUNCTION_END _Pragma("float_control(pop)")
